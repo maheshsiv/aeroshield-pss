@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>AeroShield-PSS · Simulator UI</title>
+<style>
+  :root {
+    --bg: #0b1020; --panel: #121931; --panel-2: #182242; --border: #26335c;
+    --text: #e6ecf8; --muted: #93a4c8; --accent: #4f8cff; --ok: #2ecc71;
+    --warn: #f5a623; --bad: #ff5c7c; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--text); font-size: 14px; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 14px 20px; border-bottom: 1px solid var(--border); background: var(--panel); }
+  header h1 { margin: 0; font-size: 17px; letter-spacing: .2px; }
+  header .sub { color: var(--muted); font-size: 12px; margin-left: 10px; }
+  .wrap { max-width: 1400px; margin: 0 auto; padding: 16px 20px 40px; display: grid; gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .card h2 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); }
+  .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; align-items: end; }
+  label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  input[type=number], input[type=text], select {
+    width: 100%; background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 7px 9px; font-size: 13px;
+  }
+  .attacks { display: flex; flex-wrap: wrap; gap: 10px 16px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
+  .attacks label { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--text); cursor: pointer; }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  button, a.btn {
+    background: var(--accent); color: #fff; border: 0; border-radius: 6px; padding: 8px 14px;
+    font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
+  }
+  button.secondary, a.btn.secondary { background: var(--panel-2); border: 1px solid var(--border); color: var(--text); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+  .kpi { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+  .kpi .v { font-size: 22px; font-weight: 700; margin-top: 2px; }
+  .kpi .k { font-size: 12px; color: var(--muted); }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 900px) { .grid-2 { grid-template-columns: 1fr; } }
+  .bar-row { display: grid; grid-template-columns: 230px 1fr 64px; gap: 10px; align-items: center; margin: 6px 0; cursor: pointer; }
+  .bar-row:hover { opacity: .9; }
+  .bar-track { height: 10px; background: var(--panel-2); border-radius: 99px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 99px; }
+  .timeline { display: flex; align-items: flex-end; gap: 4px; height: 110px; padding-top: 8px; }
+  .tl-col { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; height: 100%; }
+  .tl-atk { background: var(--bad); border-radius: 2px 2px 0 0; }
+  .tl-nrm { background: var(--accent); opacity: .75; }
+  .filters { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr 1fr auto; gap: 8px; margin-bottom: 10px; }
+  @media (max-width: 960px) { .filters { grid-template-columns: 1fr 1fr; } }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 600; background: var(--panel-2); position: sticky; top: 0; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: rgba(79,140,255,.09); }
+  .table-wrap { max-height: 440px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+  .badge { display: inline-block; padding: 2px 7px; border-radius: 99px; font-size: 11px; font-weight: 600; font-family: var(--mono); }
+  .b-normal { background: rgba(46,204,113,.15); color: #5ee696; }
+  .b-attack { background: rgba(255,92,124,.18); color: #ff8aa0; }
+  .mono { font-family: var(--mono); }
+  .pager { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; color: var(--muted); font-size: 12px; }
+  pre.json { background: #080c18; border: 1px solid var(--border); border-radius: 8px; padding: 12px; overflow: auto; font-family: var(--mono); font-size: 12px; max-height: 300px; margin: 0; }
+  .quick-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .pill { background: var(--panel-2); border: 1px solid var(--border); color: var(--text); border-radius: 99px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
+  .pill:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>AeroShield-PSS <span class="sub">Synthetic Traffic &amp; Attack Simulator UI</span></h1>
+  </div>
+  <div id="statusText" class="mono" style="color:var(--muted);font-size:12px;">Ready</div>
+</header>
+
+<div class="wrap">
+  <section class="card">
+    <h2>1. Simulation Parameters</h2>
+    <div class="controls">
+      <div><label>Events</label><input id="inEvents" type="number" value="12000" min="100" max="100000" step="500" /></div>
+      <div><label>Attack Ratio (<span id="ratioVal">15%</span>)</label><input id="inRatio" type="range" value="0.15" min="0" max="0.5" step="0.01" style="width:100%;" /></div>
+      <div><label>Seed</label><input id="inSeed" type="number" value="42" /></div>
+      <div><label>Window (hours)</label><input id="inHours" type="number" value="24" min="1" max="168" /></div>
+    </div>
+    <div class="attacks" id="attackChecks"></div>
+    <div class="btn-row">
+      <button id="btnGen">Generate Dataset</button>
+      <button id="btnRand" class="secondary">Random Seed</button>
+      <a class="btn secondary" href="/api/download?format=jsonl">Download JSONL</a>
+      <a class="btn secondary" href="/api/download?format=csv">Download CSV</a>
+    </div>
+  </section>
+
+  <section class="kpis" id="kpis"></section>
+
+  <section class="grid-2">
+    <div class="card">
+      <h2>2. Events by Label <span style="font-weight:400;text-transform:none;">(click to filter)</span></h2>
+      <div id="labelBars"></div>
+    </div>
+    <div class="card">
+      <h2>3. Traffic Timeline (Normal vs Attack)</h2>
+      <div class="timeline" id="timeline"></div>
+      <div style="display:flex;justify-content:space-between;color:var(--muted);font-size:11px;margin-top:6px;">
+        <span id="tlStart"></span>
+        <span><span style="color:var(--accent);">■</span> normal &nbsp; <span style="color:var(--bad);">■</span> attack</span>
+        <span id="tlEnd"></span>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>4. Event Explorer</h2>
+    <div class="filters">
+      <input id="fSearch" type="text" placeholder="Search PNR, IP hash, session, token, route, agency..." />
+      <select id="fLabel"><option value="">All labels</option></select>
+      <select id="fModule">
+        <option value="">All modules</option>
+        <option value="reservation">reservation</option>
+        <option value="booking">booking</option>
+        <option value="ticketing">ticketing</option>
+        <option value="checkin">checkin</option>
+      </select>
+      <select id="fCampaign"><option value="">All campaigns</option></select>
+      <select id="fStatus"><option value="">All HTTP status</option></select>
+      <button id="btnReset" class="secondary">Reset</button>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>event_id</th><th>timestamp</th><th>module</th><th>action</th>
+            <th>channel</th><th>pnr</th><th>route</th><th>status</th><th>ms</th><th>label</th><th>campaign</th>
+          </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+    <div class="pager">
+      <span id="pageInfo">0 events</span>
+      <div style="display:flex;gap:8px;">
+        <button id="btnPrev" class="secondary">Prev</button>
+        <button id="btnNext" class="secondary">Next</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" id="detailCard" style="display:none;">
+    <h2>5. Selected Event Inspector</h2>
+    <div class="quick-filters" id="quickFilters"></div>
+    <pre class="json" id="detailJson"></pre>
+  </section>
+</div>
+
+<script>
+const ATTACKS = [
+  "seat_inventory_exhaustion",
+  "credential_stuffing",
+  "pnr_payload_tampering",
+  "ticket_refund_fraud",
+  "checkin_replay",
+];
+let pageOffset = 0;
+const pageLimit = 50;
+let lastTotal = 0;
+
+const $ = (id) => document.getElementById(id);
+
+$("attackChecks").innerHTML = ATTACKS.map(a =>
+  `<label><input type="checkbox" value="${a}" checked /> <span class="mono">${a}</span></label>`
+).join("");
+
+$("inRatio").addEventListener("input", () => {
+  $("ratioVal").textContent = Math.round(parseFloat($("inRatio").value) * 100) + "%";
+});
+
+$("btnRand").addEventListener("click", () => {
+  $("inSeed").value = Math.floor(Math.random() * 100000);
+  runGenerate();
+});
+
+$("btnGen").addEventListener("click", runGenerate);
+$("btnReset").addEventListener("click", () => {
+  $("fSearch").value = ""; $("fLabel").value = ""; $("fModule").value = "";
+  $("fCampaign").value = ""; $("fStatus").value = "";
+  pageOffset = 0; loadEvents();
+});
+
+["fLabel", "fModule", "fCampaign", "fStatus"].forEach(id =>
+  $(id).addEventListener("change", () => { pageOffset = 0; loadEvents(); })
+);
+let searchTimer;
+$("fSearch").addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => { pageOffset = 0; loadEvents(); }, 200);
+});
+$("btnPrev").addEventListener("click", () => { pageOffset = Math.max(0, pageOffset - pageLimit); loadEvents(); });
+$("btnNext").addEventListener("click", () => { if (pageOffset + pageLimit < lastTotal) { pageOffset += pageLimit; loadEvents(); } });
+
+async function runGenerate() {
+  $("btnGen").disabled = true;
+  $("statusText").textContent = "Generating...";
+  const attacks = [...document.querySelectorAll("#attackChecks input:checked")].map(el => el.value);
+  const res = await fetch("/api/generate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      events: Number($("inEvents").value),
+      attack_ratio: Number($("inRatio").value),
+      seed: Number($("inSeed").value),
+      hours: Number($("inHours").value),
+      attacks,
+    }),
+  });
+  const data = await res.json();
+  $("btnGen").disabled = false;
+  if (!res.ok) { $("statusText").textContent = "Error: " + (data.error || res.status); return; }
+  renderSummary(data);
+  pageOffset = 0;
+  await loadEvents();
+  $("statusText").textContent = `Generated ${data.summary.total_events.toLocaleString()} events in ${data.summary.elapsed_ms} ms`;
+}
+
+function renderSummary(data) {
+  const s = data.summary;
+  const normal = s.by_label.normal || 0;
+  const attack = s.total_events - normal;
+  const atkPct = s.total_events ? ((attack / s.total_events) * 100).toFixed(1) : "0.0";
+  $("kpis").innerHTML = [
+    ["Total Events", s.total_events.toLocaleString()],
+    ["Normal Events", normal.toLocaleString()],
+    ["Attack Events", `${attack.toLocaleString()} (${atkPct}%)`],
+    ["Attack Campaigns", s.campaigns],
+    ["Generation Time", `${s.elapsed_ms} ms`],
+  ].map(([k, v]) => `<div class="kpi"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("");
+
+  const maxLabel = Math.max(1, ...Object.values(s.by_label));
+  $("labelBars").innerHTML = Object.entries(s.by_label).map(([lbl, cnt]) => {
+    const pct = Math.max(2, (cnt / maxLabel) * 100);
+    const color = lbl === "normal" ? "var(--ok)" : "var(--bad)";
+    return `<div class="bar-row" onclick="filterByLabel('${lbl}')">
+      <div class="mono" style="font-size:12px;">${lbl}</div>
+      <div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${color};"></div></div>
+      <div class="mono" style="text-align:right;font-size:12px;">${cnt.toLocaleString()}</div>
+    </div>`;
+  }).join("");
+
+  const maxBucket = Math.max(1, ...data.timeline.map(b => b.normal + b.attack));
+  $("timeline").innerHTML = data.timeline.map(b => {
+    const nH = Math.round((b.normal / maxBucket) * 100);
+    const aH = Math.round((b.attack / maxBucket) * 100);
+    return `<div class="tl-col" title="Normal: ${b.normal}, Attack: ${b.attack}">
+      <div class="tl-atk" style="height:${aH}%"></div>
+      <div class="tl-nrm" style="height:${nH}%"></div>
+    </div>`;
+  }).join("");
+  $("tlStart").textContent = (s.first_timestamp || "").replace("T", " ").slice(0, 19) + "Z";
+  $("tlEnd").textContent = (s.last_timestamp || "").replace("T", " ").slice(0, 19) + "Z";
+
+  $("fLabel").innerHTML = `<option value="">All labels</option>` +
+    Object.keys(s.by_label).map(l => `<option value="${l}">${l}</option>`).join("");
+  $("fCampaign").innerHTML = `<option value="">All campaigns (${data.campaigns.length})</option>` +
+    data.campaigns.map(c => `<option value="${c.campaign_id}">${c.campaign_id} · ${c.label.replace("attack:","")} (${c.count})</option>`).join("");
+  $("fStatus").innerHTML = `<option value="">All HTTP status</option>` +
+    Object.keys(data.by_status).map(st => `<option value="${st}">${st} (${data.by_status[st]})</option>`).join("");
+}
+
+window.filterByLabel = function(lbl) {
+  $("fLabel").value = lbl;
+  pageOffset = 0;
+  loadEvents();
+};
+
+async function loadEvents() {
+  const qs = new URLSearchParams({
+    label: $("fLabel").value,
+    module: $("fModule").value,
+    campaign_id: $("fCampaign").value,
+    http_status: $("fStatus").value,
+    q: $("fSearch").value,
+    offset: String(pageOffset),
+    limit: String(pageLimit),
+  });
+  const res = await fetch("/api/events?" + qs.toString());
+  const data = await res.json();
+  lastTotal = data.total;
+  $("pageInfo").textContent = data.total
+    ? `Showing ${data.offset + 1}–${Math.min(data.offset + data.events.length, data.total)} of ${data.total.toLocaleString()} matching events`
+    : "0 matching events";
+  $("btnPrev").disabled = pageOffset === 0;
+  $("btnNext").disabled = pageOffset + pageLimit >= lastTotal;
+
+  $("tbody").innerHTML = data.events.map((e, i) => {
+    const cls = e.label === "normal" ? "b-normal" : "b-attack";
+    return `<tr data-idx="${i}">
+      <td class="mono">${e.event_id}</td>
+      <td class="mono">${e.timestamp.slice(11, 23)}</td>
+      <td>${e.module}</td>
+      <td class="mono">${e.action}</td>
+      <td>${e.channel}</td>
+      <td class="mono">${e.pnr_ref ?? ""}</td>
+      <td class="mono">${e.route ?? ""}</td>
+      <td class="mono">${e.http_status}</td>
+      <td class="mono">${e.latency_ms}</td>
+      <td><span class="badge ${cls}">${e.label}</span></td>
+      <td class="mono">${e.campaign_id ?? ""}</td>
+    </tr>`;
+  }).join("");
+
+  [...$("tbody").querySelectorAll("tr")].forEach(tr => {
+    tr.addEventListener("click", () => showDetail(data.events[Number(tr.dataset.idx)]));
+  });
+}
+
+function showDetail(e) {
+  $("detailCard").style.display = "block";
+  $("detailJson").textContent = JSON.stringify(e, null, 2);
+  const pills = [];
+  if (e.campaign_id) pills.push(["Filter campaign: " + e.campaign_id, () => { $("fCampaign").value = e.campaign_id; pageOffset = 0; loadEvents(); }]);
+  if (e.token_id) pills.push(["Correlate token: " + e.token_id, () => { $("fSearch").value = e.token_id; $("fLabel").value = ""; $("fCampaign").value = ""; pageOffset = 0; loadEvents(); }]);
+  if (e.pnr_ref) pills.push(["Trace PNR: " + e.pnr_ref, () => { $("fSearch").value = e.pnr_ref; $("fLabel").value = ""; $("fCampaign").value = ""; pageOffset = 0; loadEvents(); }]);
+  if (e.session_id) pills.push(["Trace session: " + e.session_id, () => { $("fSearch").value = e.session_id; $("fLabel").value = ""; $("fCampaign").value = ""; pageOffset = 0; loadEvents(); }]);
+  $("quickFilters").innerHTML = "";
+  pills.forEach(([txt, fn]) => {
+    const b = document.createElement("button");
+    b.className = "pill";
+    b.textContent = txt;
+    b.onclick = fn;
+    $("quickFilters").appendChild(b);
+  });
+  $("detailCard").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+runGenerate();
+</script>
+</body>
+</html>
