@@ -32,6 +32,11 @@
     font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
   }
   button.secondary, a.btn.secondary { background: var(--panel-2); border: 1px solid var(--border); color: var(--text); }
+  button.danger { background: var(--bad); color: #fff; }
+  button.danger:hover { filter: brightness(1.08); }
+  .attack-bar { display: grid; grid-template-columns: 1.6fr 1fr auto; gap: 12px; align-items: end; }
+  @media (max-width: 720px) { .attack-bar { grid-template-columns: 1fr; } }
+  .attack-banner { margin-top: 10px; padding: 8px 12px; border-radius: 6px; background: rgba(255,92,124,.12); border: 1px solid rgba(255,92,124,.35); font-size: 12.5px; display: none; }
   button:disabled { opacity: .5; cursor: not-allowed; }
   .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
   .kpi { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
@@ -75,6 +80,43 @@
 </header>
 
 <div class="wrap">
+  <section class="card" style="border-color: rgba(255,92,124,.45);">
+    <h2 style="color:#ff8aa0;">Launch Live Attack</h2>
+    <div class="attack-bar">
+      <div>
+        <label>Attack Type</label>
+        <select id="inAttackType">
+          <option value="seat_inventory_exhaustion">1. Seat-Inventory Exhaustion (Bot DoS)</option>
+          <option value="credential_stuffing">2. Credential Stuffing</option>
+          <option value="pnr_payload_tampering">3. PNR / Booking Payload Tampering</option>
+          <option value="ticket_refund_fraud">4. Ticket Reissue / Refund Fraud</option>
+          <option value="checkin_replay">5. Check-In API Replay</option>
+          <option value="all">All 5 Attacks (Combined Wave)</option>
+        </select>
+      </div>
+      <div>
+        <label>Burst Size (events)</label>
+        <select id="inAttackCount">
+          <option value="50">Light (50 events)</option>
+          <option value="150" selected>Medium (150 events)</option>
+          <option value="400">Heavy (400 events)</option>
+          <option value="1000">Stress (1,000 events)</option>
+        </select>
+      </div>
+      <button id="btnAttack" class="danger">Start Attack</button>
+    </div>
+    <div id="attackBanner" class="attack-banner"></div>
+  </section>
+
+  <section class="card" style="border-color: rgba(46,204,113,.45);">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+      <h2 style="margin:0;color:#5ee696;">Week 2 · Streaming Detector &amp; AWS WAF Rules</h2>
+      <button id="btnDetect" style="background:var(--ok);color:#081610;">Run Detector</button>
+    </div>
+    <div class="kpis" id="detKpis" style="margin-bottom:12px;"></div>
+    <div id="detRecs"></div>
+  </section>
+
   <section class="card">
     <h2>1. Simulation Parameters</h2>
     <div class="controls">
@@ -181,6 +223,8 @@ $("btnRand").addEventListener("click", () => {
 });
 
 $("btnGen").addEventListener("click", runGenerate);
+$("btnAttack").addEventListener("click", runAttack);
+$("btnDetect").addEventListener("click", runDetect);
 $("btnReset").addEventListener("click", () => {
   $("fSearch").value = ""; $("fLabel").value = ""; $("fModule").value = "";
   $("fCampaign").value = ""; $("fStatus").value = "";
@@ -220,6 +264,72 @@ async function runGenerate() {
   pageOffset = 0;
   await loadEvents();
   $("statusText").textContent = `Generated ${data.summary.total_events.toLocaleString()} events in ${data.summary.elapsed_ms} ms`;
+}
+
+async function runAttack() {
+  $("btnAttack").disabled = true;
+  const attack = $("inAttackType").value;
+  const count = Number($("inAttackCount").value);
+  $("statusText").textContent = `Launching ${attack}...`;
+  const res = await fetch("/api/attack", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ attack, count }),
+  });
+  const data = await res.json();
+  $("btnAttack").disabled = false;
+  if (!res.ok) { $("statusText").textContent = "Error: " + (data.error || res.status); return; }
+  renderSummary(data);
+  if (data.new_campaigns && data.new_campaigns.length === 1) {
+    $("fCampaign").value = data.new_campaigns[0];
+    $("fLabel").value = "";
+  } else if (attack !== "all") {
+    $("fLabel").value = "attack:" + attack;
+    $("fCampaign").value = "";
+  } else {
+    $("fLabel").value = "";
+    $("fCampaign").value = "";
+  }
+  pageOffset = 0;
+  await loadEvents();
+  const cids = (data.new_campaigns || []).join(", ");
+  $("attackBanner").style.display = "block";
+  $("attackBanner").innerHTML = `<strong>Attack injected:</strong> +${data.injected.toLocaleString()} events (${cids}) in ${data.summary.elapsed_ms} ms. Event Explorer is now filtered to this attack.`;
+  $("statusText").textContent = `Injected +${data.injected.toLocaleString()} attack events (${data.summary.total_events.toLocaleString()} total)`;
+  await runDetect();
+}
+
+async function runDetect() {
+  $("btnDetect").disabled = true;
+  const res = await fetch("/api/detect", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ threshold: 0.60 }),
+  });
+  const data = await res.json();
+  $("btnDetect").disabled = false;
+  if (!res.ok) { $("statusText").textContent = "Detector error: " + (data.error || res.status); return; }
+  const m = data.metrics;
+  $("detKpis").innerHTML = [
+    ["Alerts Fired", data.total_alerts.toLocaleString()],
+    ["Precision", (m.precision * 100).toFixed(2) + "%"],
+    ["Recall", (m.recall * 100).toFixed(2) + "%"],
+    ["F1 Score", (m.f1 * 100).toFixed(2) + "%"],
+    ["Campaigns Caught", `${m.campaigns_detected} / ${m.campaigns_total}`],
+    ["Detector Latency", `${data.elapsed_ms} ms`],
+  ].map(([k, v]) => `<div class="kpi"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("");
+
+  $("detRecs").innerHTML = (data.recommendations || []).map(r => `
+    <details style="margin:6px 0;background:var(--panel-2);border:1px solid var(--border);border-radius:8px;padding:10px 12px;">
+      <summary style="cursor:pointer;font-weight:600;">
+        <span class="badge b-attack">${r.label}</span>
+        &nbsp;${r.title} <span style="color:var(--muted);font-weight:400;">(${r.alert_count.toLocaleString()} alerts)</span>
+      </summary>
+      <p style="margin:8px 0 4px;color:var(--muted);font-size:12.5px;"><strong>Impact:</strong> ${r.impact}</p>
+      <p style="margin:0 0 8px;color:var(--muted);font-size:12.5px;"><strong>Mitigation:</strong> ${r.mitigation}</p>
+      <pre class="json">${JSON.stringify(r.waf_rule, null, 2)}</pre>
+    </details>
+  `).join("") || `<div style="color:var(--muted);font-size:12.5px;">No attacks detected in current dataset.</div>`;
 }
 
 function renderSummary(data) {

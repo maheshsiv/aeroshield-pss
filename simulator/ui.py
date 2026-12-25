@@ -19,8 +19,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List
 
+from detector import Detector, build_recommendations
+
 from . import __version__
-from .engine import generate
+from .engine import ATTACK_GENERATORS, Simulator, generate
 from .schema import ATTACK_TYPES, FIELD_ORDER, NORMAL_LABEL, Event
 from .writers import summarize
 
@@ -31,6 +33,7 @@ class _State:
     events: List[Event] = []
     event_dicts: List[Dict[str, Any]] = []
     summary: Dict[str, Any] = {}
+    attack_seq: int = 0
 
 
 STATE = _State()
@@ -112,6 +115,56 @@ def _run_generate(params: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _run_attack(params: Dict[str, Any]) -> Dict[str, Any]:
+    attack = params.get("attack", "seat_inventory_exhaustion")
+    budget = max(10, min(2000, int(params.get("count", 150))))
+    targets = list(ATTACK_TYPES) if attack == "all" else [attack]
+    for a in targets:
+        if a not in ATTACK_GENERATORS:
+            raise ValueError(f"Unknown attack type: {a}")
+
+    STATE.attack_seq += 1
+    seed = int(params.get("seed", int(time.time() * 1000) % 1_000_000 + STATE.attack_seq))
+    sim = Simulator(seed=seed)
+
+    t0 = time.perf_counter()
+    injected: List[Event] = []
+    per = max(10, budget // len(targets))
+    for name in targets:
+        injected.extend(ATTACK_GENERATORS[name](sim, per))
+    # Prefix campaign IDs with run sequence so repeated launches stay distinct.
+    new_campaigns = []
+    for e in injected:
+        if e.campaign_id:
+            e.campaign_id = f"live{STATE.attack_seq}_{e.campaign_id}"
+            if e.campaign_id not in new_campaigns:
+                new_campaigns.append(e.campaign_id)
+
+    events = sorted(STATE.events + injected, key=lambda e: (e.timestamp, e.session_id))
+    for i, e in enumerate(events, 1):
+        e.event_id = f"evt_{i:06d}"
+
+    elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+    STATE.events = events
+    STATE.event_dicts = [e.to_dict() for e in events]
+    STATE.summary = summarize(
+        events,
+        generator=f"aeroshield-pss simulator {__version__}",
+        seed=STATE.summary.get("seed", seed),
+        attack_ratio=STATE.summary.get("attack_ratio", 0.15),
+        window_hours=STATE.summary.get("window_hours", 24.0),
+        elapsed_ms=elapsed_ms,
+    )
+    return {
+        "injected": len(injected),
+        "new_campaigns": new_campaigns,
+        "summary": STATE.summary,
+        "timeline": _timeline_buckets(events),
+        "campaigns": _campaigns_summary(events),
+        "by_status": dict(sorted(Counter(str(e.http_status) for e in events).items())),
+    }
+
+
 def _filter_events(qs: Dict[str, List[str]]) -> Dict[str, Any]:
     label = (qs.get("label") or [""])[0].strip()
     module = (qs.get("module") or [""])[0].strip()
@@ -157,11 +210,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send_json(self, data: Any, status: int = HTTPStatus.OK) -> None:
         body = json.dumps(data, separators=(",", ":")).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (ConnectionAbortedError, BrokenPipeError, ConnectionResetError):
+            pass
 
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
@@ -213,14 +269,25 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
-        if parsed.path != "/api/generate":
+        if parsed.path not in ("/api/generate", "/api/attack", "/api/detect"):
             self.send_error(HTTPStatus.NOT_FOUND)
             return
         length = int(self.headers.get("Content-Length", "0"))
         raw = self.rfile.read(length) if length else b"{}"
         try:
-            params = json.loads(raw.decode("utf-8"))
-            result = _run_generate(params)
+            params = json.loads(raw.decode("utf-8")) if raw else {}
+            if parsed.path == "/api/generate":
+                result = _run_generate(params)
+            elif parsed.path == "/api/attack":
+                result = _run_attack(params)
+            else:
+                threshold = float(params.get("threshold", 0.60))
+                t0 = time.perf_counter()
+                det = Detector(threshold=threshold).evaluate_stream(STATE.events)
+                det["elapsed_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+                det["recommendations"] = build_recommendations(det["alert_counts"])
+                det["alerts"] = det["alerts"][:100]  # top 100 for UI display
+                result = det
         except Exception as exc:
             self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
             return
